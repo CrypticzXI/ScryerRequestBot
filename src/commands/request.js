@@ -346,6 +346,15 @@ export function isRequestModal(interaction) {
   return interaction.isModalSubmit() && interaction.customId.startsWith(`${MODAL_PREFIX}:`);
 }
 
+/** Scryer tags for a title requested by `user`: REQUEST_TAGS plus the per-user tag, if configured. */
+function requestTagsFor(user) {
+  const tags = [...config.requestTags];
+  if (config.requestUserTagPrefix) {
+    tags.push(`${config.requestUserTagPrefix}${(user.username || user.id).toLowerCase().replace(/\s+/g, '-')}`);
+  }
+  return [...new Set(tags)];
+}
+
 export async function handleModalSubmit(interaction) {
   const [, sessionId, itemId] = interaction.customId.split(':');
   const session = getSession(sessionId);
@@ -421,6 +430,7 @@ async function submitRequest(interaction, session, item, picked) {
       qualityProfileId,
       monitorType,
       seasonNumbers,
+      tags: requestTagsFor(interaction.user),
     });
 
     endSession(session);

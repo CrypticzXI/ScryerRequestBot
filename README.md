@@ -73,6 +73,10 @@ To update: `docker compose pull && docker compose up -d`.
 |---|---|---|
 | `REQUEST_CHANNEL_IDS` | any channel | Only allow `/request` in these channels (comma-separated IDs) |
 | `REQUEST_SHOW_OPTIONS` | `true` | Show the library / quality / monitoring form on Confirm. `false` skips it and uses Scryer's defaults: default library and root folder, that library's quality profile, monitored (whole show for series). |
+| `REQUEST_TAGS` | none | Scryer tags added to every title requested from Discord (comma-separated), e.g. `discord-request` |
+| `REQUEST_USER_TAG_PREFIX` | none | Also tag each title with this prefix + the requester's Discord username, e.g. `discord-` → `discord-dave` |
+
+Scryer only accepts tags that are defined in Settings → Tags. The bot creates missing ones itself if its API key can manage catalog settings; otherwise it requests without them.
 | `DISCOVERY_REFRESH_HOURS` | `24` | How often the discovery feeds refresh |
 | `DISCOVERY_MAX_ITEMS` | `50` | Titles per feed (5 per page) |
 | `SCRYER_LANGUAGE` | `eng` | Metadata language |
