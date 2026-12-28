@@ -1,3 +1,5 @@
+import { readSettings } from './settings.js';
+
 function required(name) {
   const value = process.env[name]?.trim();
   if (!value) {
@@ -46,6 +48,11 @@ export const config = {
   // Where the /discovery channel setup is saved.
   dataDir: process.env.DATA_DIR?.trim() || './data',
   discoveryRefreshMs: Number(process.env.DISCOVERY_REFRESH_HOURS || 24) * 3_600_000,
+  // Names of the request and manager roles (data/settings.json can override them).
+  requestRoleName: process.env.REQUEST_ROLE_NAME?.trim() || 'Scryer Request',
+  managerRoleName: process.env.MANAGER_ROLE_NAME?.trim() || 'Scryer Manager',
+  // Server status channel (created by /setup, for a status bot or webhook).
+  statusChannelId: process.env.STATUS_CHANNEL_ID?.trim() || null,
   // Rules gate: posts an "Accept" button in this channel that gives the member role.
   rulesChannelId: process.env.RULES_CHANNEL_ID?.trim() || null,
   memberRoleId: process.env.MEMBER_ROLE_ID?.trim() || null,
@@ -81,3 +88,8 @@ export const config = {
   // Quality profiles (names or IDs) non-managers may pick. Empty = all.
   allowedQualityProfiles: list('REQUEST_QUALITY_PROFILES').map((value) => value.toLowerCase()),
 };
+
+// Channel/role IDs and names saved by /setup in data/settings.json take priority over .env.
+const fromFile = readSettings();
+Object.assign(config, fromFile);
+export const settingsInUse = Object.keys(fromFile);

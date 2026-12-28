@@ -131,6 +131,26 @@ Optional tools for running the Discord server the bot lives in.
   post or edit messages as the bot through a form (useful for rules and
   announcements). Hidden from members by default (Manage Messages).
 
+### `/setup` and `data/settings.json`
+
+`/setup` (Administrator only) builds or fixes the server layout from a template:
+roles (mod / Member / Guest), START HERE (rules, announcements), CHAT (general,
+requests forum, new releases, voice) and SUPPORT (help, server status, request
+queue), with the standard permission overwrites. It shows a preview with
+Apply / Cancel before changing anything.
+
+- `/setup create brand:<name>`: create what's missing. Turn off parts you don't
+  use with `forum:false`, `queue:false` or `releases:false`.
+- `/setup adopt`: point the bot at channels and roles you already have. Only the
+  bot's own permissions are changed unless you add `fix_permissions:true`.
+- `/setup repair`: put the standard permissions back on every saved channel.
+
+The resulting channel/role IDs and names are saved to `data/settings.json`, which
+takes priority over `.env` for those settings (the log lists which ones it uses).
+Delete the file to go back to `.env` only. Tokens and URLs always stay in `.env`.
+The forum, queue and releases channels are only used if those features are
+present.
+
 ## Troubleshooting
 
 - **Commands don't show up:** set `DISCORD_GUILD_ID`. Without it, Discord can take up to an hour to show the commands.
