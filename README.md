@@ -12,6 +12,22 @@ A Discord bot for your self-hosted [Scryer](https://github.com/scryer-media/scry
 
 The bot creates the **Scryer Request** and **Scryer Manager** roles itself. Admins can always use everything.
 
+## Approval queue
+
+Optional, switched on from `.env`:
+
+- **Approval queue** (`REQUEST_QUEUE_CHANNEL_ID`): requests from people without
+  the manager role are posted to a managers-only channel with **Approve** /
+  **Dismiss** buttons. Nothing is added to Scryer until a manager approves, and
+  the requester gets a DM either way. A title that is already waiting can't be
+  requested twice. Managers' own requests skip the queue (`MANAGERS_SKIP_QUEUE`).
+  Buttons keep working after a restart; the queue is saved in `data/requests.json`.
+- **Quality allowlist** (`REQUEST_QUALITY_PROFILES`): non-managers only see these
+  profiles in the request form, and the bot rejects anything else.
+
+The queue channel needs the bot to have View Channel, Send Messages, Embed Links
+and Attach Files. For DMs, members need "Direct messages from server members" on.
+
 ## Setup (about 5 minutes)
 
 ### 1. Make the Discord bot

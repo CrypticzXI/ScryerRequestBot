@@ -11,6 +11,7 @@ import {
 import { config } from '../config.js';
 import { Access, hasAccess, requireAccess } from '../roles.js';
 import { addTitle, fetchRequestOptions, fetchSeasons, searchMetadata } from '../scryer.js';
+import { enqueue, findPending, queueEnabled } from '../queue/requests.js';
 import {
   MAX_RESULTS,
   createSelectionSession,
@@ -65,6 +66,22 @@ export const data = new SlashCommandBuilder()
 function truncate(text, max) {
   if (!text) return '';
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+/** Quality profiles this user may pick: all for managers, else the REQUEST_QUALITY_PROFILES allowlist. */
+function allowedProfiles(qualityProfiles, isManager) {
+  if (isManager || !config.allowedQualityProfiles.length) return qualityProfiles;
+  return qualityProfiles.filter(
+    (profile) =>
+      config.allowedQualityProfiles.includes(String(profile.id).toLowerCase()) ||
+      config.allowedQualityProfiles.includes(profile.name.toLowerCase()),
+  );
+}
+
+/** Managers' requests skip the approval queue (unless MANAGERS_SKIP_QUEUE=false). */
+function goesToQueue(interaction) {
+  if (!queueEnabled()) return false;
+  return !(config.managersSkipQueue && hasAccess(interaction, Access.MANAGER));
 }
 
 export function canRequest(interaction) {
@@ -126,6 +143,8 @@ function buildDetails(item, session) {
     item.confirmDisabledReason = `⚠️ Scryer has no ${FACET_LABELS[item.facet].toLowerCase()} library with a root folder.`;
   } else if (options && !options.qualityProfiles.length) {
     item.confirmDisabledReason = '⚠️ Scryer has no quality profiles configured.';
+  } else if (options && !allowedProfiles(options.qualityProfiles, session.state.isManager).length) {
+    item.confirmDisabledReason = '⚠️ None of the allowed quality profiles exist in Scryer. Ask a manager to check REQUEST_QUALITY_PROFILES.';
   } else {
     item.confirmDisabledReason = null;
   }
@@ -157,11 +176,14 @@ function defaultLibrary(libraries) {
   return libraries.find((library) => library.isDefault && library.roots.length) ?? libraries.find((l) => l.roots.length);
 }
 
-function buildRequestModal(session, item) {
-  const { libraries, qualityProfiles } = session.state.options;
+function buildRequestModal(session, item, isManager) {
+  const { libraries } = session.state.options;
+  const qualityProfiles = allowedProfiles(session.state.options.qualityProfiles, isManager);
   const library = defaultLibrary(libraries);
   const defaultRoot = library.roots.find((root) => root.isDefault) ?? library.roots[0];
-  const defaultProfileId = library.qualityProfileId;
+  const defaultProfileId = qualityProfiles.some((p) => p.id === library.qualityProfileId)
+    ? library.qualityProfileId
+    : qualityProfiles[0]?.id;
   const isSeries = item.facet !== 'MOVIE';
 
   const qualitySelect = new StringSelectMenuBuilder()
@@ -273,7 +295,7 @@ async function onConfirm(interaction, item, session) {
     await submitRequest(interaction, session, item, defaultChoice(session, item));
     return;
   }
-  await interaction.showModal(buildRequestModal(session, item));
+  await interaction.showModal(buildRequestModal(session, item, hasAccess(interaction, Access.MANAGER)));
 }
 
 export async function execute(interaction) {
@@ -311,6 +333,7 @@ export async function execute(interaction) {
     onSelect,
     onConfirm,
   });
+  session.state.isManager = hasAccess(interaction, Access.MANAGER);
 
   session.message = await interaction.editReply(await renderSelection(session, 0));
 }
@@ -333,6 +356,7 @@ export async function startRequestForResult(interaction, result, facet) {
     onSelect,
     onConfirm,
   });
+  session.state.isManager = hasAccess(interaction, Access.MANAGER);
   try {
     await onSelect(item, session);
   } catch (error) {
@@ -386,6 +410,13 @@ export async function handleModalSubmit(interaction) {
     }
   }
 
+  const { qualityProfiles } = session.state.options;
+  const isManager = hasAccess(interaction, Access.MANAGER);
+  if (!allowedProfiles(qualityProfiles, isManager).some((p) => p.id === qualityProfileId)) {
+    await interaction.reply({ content: "That quality profile isn't available for requests.", flags: MessageFlags.Ephemeral });
+    return;
+  }
+
   await submitRequest(interaction, session, item, {
     libraryId,
     rootFolderId,
@@ -422,41 +453,92 @@ async function submitRequest(interaction, session, item, picked) {
   const root = library?.roots.find((r) => r.id === rootFolderId);
   const profile = qualityProfiles.find((p) => p.id === qualityProfileId);
 
+  const monitorLabel =
+    (item.facet === 'MOVIE' ? MOVIE_MONITOR_OPTIONS : SERIES_MONITOR_OPTIONS).find(
+      (option) => option.value === monitorValue,
+    )?.label ?? monitorType;
+  const seasonsLabel =
+    item.facet === 'MOVIE'
+      ? null
+      : seasonNumbers
+        ? seasonNumbers.map((n) => (n === 0 ? 'Specials' : `S${n}`)).join(', ')
+        : 'Whole show';
+
+  const choice = {
+    facet: item.facet,
+    libraryId,
+    rootFolderId,
+    qualityProfileId,
+    monitorType,
+    seasonNumbers,
+    // Kept on queued requests too, so an approved request gets the requester's tags.
+    tags: requestTagsFor(interaction.user),
+  };
+  const labels = {
+    profile: profile?.name ?? qualityProfileId,
+    root: root?.path ?? rootFolderId,
+    monitor: monitorLabel,
+    seasons: seasonsLabel,
+  };
+  const detailLines = [
+    '',
+    `**Quality Profile:** ${labels.profile}`,
+    `**Root Folder:** \`${labels.root}\``,
+    `**Monitored Status:** ${labels.monitor}`,
+    seasonsLabel ? `**Seasons:** ${seasonsLabel}` : null,
+  ].filter((line) => line !== null);
+
+  // Friends' requests wait in the approval queue; nothing reaches Scryer yet.
+  if (goesToQueue(interaction)) {
+    const existing = findPending(item.facet, item.result);
+    if (existing) {
+      endSession(session);
+      await interaction.editReply(
+        await renderNotice(
+          `🕒 **${item.name}** was already requested by <@${existing.userId}> and is waiting for approval.`,
+          item.imageUrl,
+        ),
+      );
+      return;
+    }
+    try {
+      await enqueue(interaction.client, {
+        user: interaction.user,
+        guildId: interaction.guildId,
+        facet: item.facet,
+        result: item.result,
+        choice,
+        labels,
+      });
+      endSession(session);
+      await interaction.editReply(
+        await renderNotice(
+          [`📨 **${item.name}** was requested by <@${interaction.user.id}> and is waiting for approval.`, ...detailLines, '', "-# You'll get a DM when it's approved."].join('\n'),
+          item.imageUrl,
+        ),
+      );
+    } catch (error) {
+      console.error('Queueing request failed:', error);
+      await interaction.followUp({
+        content: `⚠️ Couldn't queue **${item.name}**: ${error.message}`,
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+    return;
+  }
+
   try {
-    const added = await addTitle(item.result, {
-      facet: item.facet,
-      libraryId,
-      rootFolderId,
-      qualityProfileId,
-      monitorType,
-      seasonNumbers,
-      tags: requestTagsFor(interaction.user),
-    });
+    const added = await addTitle(item.result, choice);
 
     endSession(session);
     requestEvents.emit('requested', { facet: item.facet, titleId: added.title.id });
-
-    const monitorLabel =
-      (item.facet === 'MOVIE' ? MOVIE_MONITOR_OPTIONS : SERIES_MONITOR_OPTIONS).find(
-        (option) => option.value === monitorValue,
-      )?.label ?? monitorType;
-    const seasonsLabel =
-      item.facet === 'MOVIE'
-        ? null
-        : seasonNumbers
-          ? seasonNumbers.map((n) => (n === 0 ? 'Specials' : `S${n}`)).join(', ')
-          : 'Whole show';
 
     const lines = [
       added.reusedExistingTitle
         ? `📚 **${item.name}** was already in Scryer.`
         : `✅ **${item.name}** was requested by <@${interaction.user.id}> and added to Scryer.`,
-      '',
-      `**Quality Profile:** ${profile?.name ?? qualityProfileId}`,
-      `**Root Folder:** \`${root?.path ?? rootFolderId}\``,
-      `**Monitored Status:** ${monitorLabel}`,
-      seasonsLabel ? `**Seasons:** ${seasonsLabel}` : null,
-    ].filter((line) => line !== null);
+      ...detailLines,
+    ];
 
     await interaction.editReply(await renderNotice(lines.join('\n'), item.imageUrl));
   } catch (error) {

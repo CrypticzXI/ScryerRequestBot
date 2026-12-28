@@ -67,4 +67,12 @@ export const config = {
   upcomingHour: Math.min(Math.max(Number(process.env.UPCOMING_HOUR ?? 9), 0), 23),
   upcomingDays: Math.min(Math.max(Number(process.env.UPCOMING_DAYS || 7), 1), 31),
   upcomingMonitoredOnly: (process.env.UPCOMING_MONITORED_ONLY ?? 'true').trim().toLowerCase() !== 'false',
+
+  // Approval queue: when set, requests from non-managers are held here for a
+  // manager to Approve/Dismiss instead of being added to Scryer straight away.
+  requestQueueChannelId: process.env.REQUEST_QUEUE_CHANNEL_ID?.trim() || null,
+  // Managers' own requests skip the queue (default true).
+  managersSkipQueue: (process.env.MANAGERS_SKIP_QUEUE ?? 'true').trim().toLowerCase() !== 'false',
+  // Quality profiles (names or IDs) non-managers may pick. Empty = all.
+  allowedQualityProfiles: list('REQUEST_QUALITY_PROFILES').map((value) => value.toLowerCase()),
 };
