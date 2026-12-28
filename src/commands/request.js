@@ -11,7 +11,7 @@ import {
 import { config } from '../config.js';
 import { Access, hasAccess, requireAccess } from '../roles.js';
 import { addTitle, fetchRequestOptions, fetchSeasons, searchMetadata } from '../scryer.js';
-import { enqueue, findPending, queueEnabled } from '../queue/requests.js';
+import { enqueue, findPending, queueEnabled, recordDirectAdd } from '../queue/requests.js';
 import {
   MAX_RESULTS,
   createSelectionSession,
@@ -488,7 +488,7 @@ async function submitRequest(interaction, session, item, picked) {
     seasonsLabel ? `**Seasons:** ${seasonsLabel}` : null,
   ].filter((line) => line !== null);
 
-  // Friends' requests wait in the approval queue; nothing reaches Scryer yet.
+  // Members' requests wait in the approval queue; nothing reaches Scryer yet.
   if (goesToQueue(interaction)) {
     const existing = findPending(item.facet, item.result);
     if (existing) {
@@ -502,7 +502,7 @@ async function submitRequest(interaction, session, item, picked) {
       return;
     }
     try {
-      await enqueue(interaction.client, {
+      const queued = await enqueue(interaction.client, {
         user: interaction.user,
         guildId: interaction.guildId,
         facet: item.facet,
@@ -513,7 +513,12 @@ async function submitRequest(interaction, session, item, picked) {
       endSession(session);
       await interaction.editReply(
         await renderNotice(
-          [`📨 **${item.name}** was requested by <@${interaction.user.id}> and is waiting for approval.`, ...detailLines, '', "-# You'll get a DM when it's approved."].join('\n'),
+          [
+            `📨 **${item.name}** was requested by <@${interaction.user.id}> and is waiting for approval.`,
+            ...detailLines,
+            '',
+            queued.threadId ? `Follow it here: <#${queued.threadId}>` : "-# You'll get a DM when it's approved.",
+          ].join('\n'),
           item.imageUrl,
         ),
       );
@@ -532,13 +537,24 @@ async function submitRequest(interaction, session, item, picked) {
 
     endSession(session);
     requestEvents.emit('requested', { facet: item.facet, titleId: added.title.id });
+    const recorded = added.reusedExistingTitle
+      ? null
+      : await recordDirectAdd(interaction.client, {
+          user: interaction.user,
+          guildId: interaction.guildId,
+          facet: item.facet,
+          result: item.result,
+          labels,
+          titleId: added.title.id,
+        });
 
     const lines = [
       added.reusedExistingTitle
         ? `📚 **${item.name}** was already in Scryer.`
         : `✅ **${item.name}** was requested by <@${interaction.user.id}> and added to Scryer.`,
       ...detailLines,
-    ];
+      recorded?.threadId ? `\nFollow it here: <#${recorded.threadId}>` : null,
+    ].filter((line) => line !== null);
 
     await interaction.editReply(await renderNotice(lines.join('\n'), item.imageUrl));
   } catch (error) {

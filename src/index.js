@@ -4,14 +4,15 @@ import * as request from './commands/request.js';
 import * as discovery from './commands/discovery.js';
 import * as forcesearch from './commands/forcesearch.js';
 import * as upcoming from './commands/upcoming.js';
-import { startAnnouncements } from './announcements.js';
+import { importEvents, startAnnouncements } from './announcements.js';
 import * as post from './commands/post.js';
 import * as promote from './commands/promote.js';
 import * as setup from './commands/setup.js';
 import { handleFeedInteraction, isFeedInteraction, refreshFacet, startDailyRefresh } from './discovery/feed.js';
 import { handleSelectionInteraction, isSelectionInteraction } from './ui/selection.js';
 import { ROLE_NAMES, setupRoles } from './roles.js';
-import { handleQueueInteraction, isQueueInteraction, queueEnabled } from './queue/requests.js';
+import { setupForum } from './queue/forum.js';
+import { handleQueueInteraction, isQueueInteraction, onTitleAvailable, queueEnabled } from './queue/requests.js';
 import { ensureRulesButton, handleRulesInteraction, isRulesInteraction, rulesGateEnabled } from './rulesGate.js';
 
 const commands = new Map([request, discovery, forcesearch, upcoming, post, promote, setup].map((command) => [command.data.name, command]));
@@ -50,6 +51,12 @@ client.once(Events.ClientReady, async (ready) => {
   }
   startDailyRefresh(client);
   startAnnouncements(client);
+  setupForum(client);
+});
+
+// When the new-releases feed sees a title arrive, mark its requests' forum posts Available.
+importEvents.on('available', ({ titleId, name }) => {
+  onTitleAvailable(client, titleId, name).catch((error) => console.error('Marking request available failed:', error));
 });
 
 // A new request changes what's "new" for that media type, so refresh its feed (debounced).

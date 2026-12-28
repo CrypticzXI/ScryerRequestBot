@@ -15,6 +15,7 @@ import { config } from '../config.js';
 import { Access, hasAccess } from '../roles.js';
 import { addTitle } from '../scryer.js';
 import { loadPosters, withPosters } from '../images.js';
+import { createRequestPost, updateRequestPost } from './forum.js';
 
 /**
  * Approval queue for Discord requests.
@@ -93,7 +94,7 @@ async function renderCard(request) {
 
   const lines = [
     `### ${displayName(request)}`,
-    `${FACET_LABELS[request.facet]} · requested by <@${request.userId}>`,
+    `${FACET_LABELS[request.facet]} · requested by <@${request.userId}>${request.threadId ? ` · <#${request.threadId}>` : ''}`,
     '',
     ...describeChoice(request),
     '',
@@ -181,6 +182,7 @@ export async function enqueue(client, { user, guildId, facet, result, choice, la
     createdAt: new Date().toISOString(),
   };
 
+  request.threadId = await createRequestPost(client, request, 'pending');
   const channel = await client.channels.fetch(config.requestQueueChannelId);
   const message = await channel.send(await renderCard(request));
   request.channelId = channel.id;
@@ -188,6 +190,78 @@ export async function enqueue(client, { user, guildId, facet, result, choice, la
   requests[request.id] = request;
   save();
   return request;
+}
+
+/**
+ * Records a request that skipped the queue (a manager's own), so it gets a forum
+ * post and can be marked Available like any other.
+ */
+export async function recordDirectAdd(client, { user, guildId, facet, result, labels, titleId }) {
+  if (!titleId) return null;
+  const id = randomBytes(6).toString('hex');
+  const now = new Date().toISOString();
+  const request = {
+    id,
+    key: subjectKey(facet, result),
+    status: STATUS.APPROVED,
+    direct: true,
+    guildId,
+    userId: user.id,
+    username: user.username,
+    facet,
+    result: {
+      name: result.name,
+      year: result.year,
+      overview: result.overview,
+      posterUrl: result.posterUrl,
+      tmdbId: result.tmdbId,
+      tvdbId: result.tvdbId,
+      imdbId: result.imdbId,
+    },
+    labels,
+    titleId,
+    createdAt: now,
+    decidedAt: now,
+    decidedBy: user.id,
+  };
+  requests[id] = request;
+  save();
+  request.threadId = await createRequestPost(client, request, 'approved');
+  save();
+  return request;
+}
+
+/** Approved requests for a Scryer title that haven't been told it's available yet. */
+export function approvedAwaitingImport(titleId) {
+  return Object.values(requests).filter(
+    (r) => r.status === STATUS.APPROVED && r.titleId === titleId && !r.notifiedAvailableAt,
+  );
+}
+
+/** Any approved request for a Scryer title (most recent first). */
+export function approvedRequestsFor(titleId) {
+  return Object.values(requests)
+    .filter((r) => r.status === STATUS.APPROVED && r.titleId === titleId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function markNotifiedAvailable(requestId) {
+  const request = requests[requestId];
+  if (!request) return;
+  request.notifiedAvailableAt = new Date().toISOString();
+  save();
+}
+
+/**
+ * Called when Scryer has imported a title: flips the forum posts of approved
+ * requests waiting for it to Available. Needs something watching Scryer's imports
+ * to call it (the new-releases feed does).
+ */
+export async function onTitleAvailable(client, titleId, titleName) {
+  for (const request of approvedAwaitingImport(titleId)) {
+    await updateRequestPost(client, request.threadId, 'available', `🍿 **${titleName}** is now available. Enjoy!`);
+    markNotifiedAvailable(request.id);
+  }
 }
 
 export function isQueueInteraction(interaction) {
@@ -221,6 +295,7 @@ export async function handleQueueInteraction(interaction, { onApproved } = {}) {
     request.status = STATUS.DISMISSED;
     save();
     await interaction.editReply(await renderCard(request));
+    await updateRequestPost(interaction.client, request.threadId, 'dismissed', "🚫 This request wasn't approved this time.");
     await notifyRequester(
       interaction.client,
       request,
@@ -236,8 +311,17 @@ export async function handleQueueInteraction(interaction, { onApproved } = {}) {
       request.titleId = added.title?.id ?? null;
       request.reusedExistingTitle = Boolean(added.reusedExistingTitle);
       delete request.error;
+      if (added.reusedExistingTitle) request.notifiedAvailableAt = new Date().toISOString();
       save();
       await interaction.editReply(await renderCard(request));
+      await updateRequestPost(
+        interaction.client,
+        request.threadId,
+        added.reusedExistingTitle ? 'available' : 'approved',
+        added.reusedExistingTitle
+          ? '📚 Already in the library. Enjoy!'
+          : "✅ Approved. It'll be marked **Available** once it's downloaded.",
+      );
       onApproved?.({ facet: request.facet, titleId: request.titleId });
       await notifyRequester(
         interaction.client,
