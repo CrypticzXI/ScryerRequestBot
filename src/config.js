@@ -46,6 +46,11 @@ export const config = {
   // Where the /discovery channel setup is saved.
   dataDir: process.env.DATA_DIR?.trim() || './data',
   discoveryRefreshMs: Number(process.env.DISCOVERY_REFRESH_HOURS || 24) * 3_600_000,
+  // Rules gate: posts an "Accept" button in this channel that gives the member role.
+  rulesChannelId: process.env.RULES_CHANNEL_ID?.trim() || null,
+  memberRoleId: process.env.MEMBER_ROLE_ID?.trim() || null,
+  rulesButtonText:
+    process.env.RULES_BUTTON_TEXT?.trim() || '**Read the rules above, then hit Accept to unlock the server.**',
   discoveryMaxItems: Math.min(Math.max(Number(process.env.DISCOVERY_MAX_ITEMS || 50), 5), 125),
   // Scryer builds personalized discovery slowly the first time (over a minute for
   // movies on a cold cache), so discovery gets a much longer limit than other calls.

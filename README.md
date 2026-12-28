@@ -116,6 +116,20 @@ Scryer only accepts tags that are defined in Settings → Tags. The bot creates 
   `UPCOMING_DAYS`, `UPCOMING_MONITORED_ONLY`): a weekly "Coming to …" post from
   Scryer's calendar. `/upcoming` shows the same list on demand.
 - `BRAND_NAME` sets the name used in these posts (default `Scryer`).
+## Server management
+
+Optional tools for running the Discord server the bot lives in.
+
+- **Rules gate** (`RULES_CHANNEL_ID` + `MEMBER_ROLE_ID`): posts an **Accept rules**
+  button in your rules channel that gives the member role (for example a Guest
+  role). Hide the rest of the server from `@everyone` and open it to that role.
+  The bot's role must sit above that role. Change the text with `RULES_BUTTON_TEXT`.
+- **`/promote`**, or right-click a member → Apps → **Promote to …**: gives someone
+  the request role (`REQUEST_ROLE_NAME`) and DMs them. Managers only. If the rules
+  gate is on, they must have accepted the rules first.
+- **`/post`** and right-click a bot message → Apps → **Edit bot post**: managers
+  post or edit messages as the bot through a form (useful for rules and
+  announcements). Hidden from members by default (Manage Messages).
 
 ## Troubleshooting
 
