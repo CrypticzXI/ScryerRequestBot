@@ -3,11 +3,13 @@ import { config } from './config.js';
 import * as request from './commands/request.js';
 import * as discovery from './commands/discovery.js';
 import * as forcesearch from './commands/forcesearch.js';
+import * as upcoming from './commands/upcoming.js';
+import { startAnnouncements } from './announcements.js';
 import { handleFeedInteraction, isFeedInteraction, refreshFacet, startDailyRefresh } from './discovery/feed.js';
 import { handleSelectionInteraction, isSelectionInteraction } from './ui/selection.js';
 import { ROLE_NAMES, setupRoles } from './roles.js';
 
-const commands = new Map([request, discovery, forcesearch].map((command) => [command.data.name, command]));
+const commands = new Map([request, discovery, forcesearch, upcoming].map((command) => [command.data.name, command]));
 
 async function registerCommands() {
   const rest = new REST().setToken(config.discordToken);
@@ -34,6 +36,7 @@ client.once(Events.ClientReady, async (ready) => {
     console.error('Failed to register slash commands:', error);
   }
   startDailyRefresh(client);
+  startAnnouncements(client);
 });
 
 // A new request changes what's "new" for that media type, so refresh its feed (debounced).

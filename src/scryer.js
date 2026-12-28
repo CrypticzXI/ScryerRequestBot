@@ -2,7 +2,7 @@ import { config } from './config.js';
 
 export class ScryerError extends Error {}
 
-async function gql(query, variables = {}) {
+async function gql(query, variables = {}, { timeoutMs = 20_000 } = {}) {
   let response;
   try {
     response = await fetch(config.scryerGraphqlUrl, {
@@ -13,10 +13,11 @@ async function gql(query, variables = {}) {
         Authorization: `Bearer ${config.scryerApiToken}`,
       },
       body: JSON.stringify({ query, variables }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
-    throw new ScryerError(`Could not reach Scryer at ${config.scryerGraphqlUrl}: ${error.message}`);
+    const reason = error.name === 'TimeoutError' ? `no answer within ${Math.round(timeoutMs / 1000)}s` : error.message;
+    throw new ScryerError(`Could not reach Scryer at ${config.scryerGraphqlUrl}: ${reason}`);
   }
 
   let body;
@@ -94,7 +95,7 @@ export async function fetchDiscovery(facet, maxItems) {
       limitPerSection: 40,
       filters: { contentTypes: [facet] },
     },
-  });
+  }, { timeoutMs: config.discoveryTimeoutMs });
   const sections = [...data.discoveryHome.personalizedSections, ...data.discoveryHome.publicSections];
   const seen = new Set();
   const items = [];
@@ -343,4 +344,42 @@ export async function addTitle(result, choice) {
 
   const data = await gql(ADD_TITLE, { input });
   return data.addTitle;
+}
+
+const IMPORT_HISTORY = `query ImportHistory($limit: Int) {
+  importHistory(limit: $limit) {
+    id sourceTitle facet importType status decision titleId destPath createdAt finishedAt
+  }
+}`;
+
+const TITLE_SUMMARY = `query TitleSummary($id: ID!) {
+  title(id: $id) {
+    id name facet year overview posterUrl tags
+  }
+}`;
+
+const CALENDAR_EPISODES = `query CalendarEpisodes($startDate: Date!, $endDate: Date!) {
+  calendarEpisodes(startDate: $startDate, endDate: $endDate) {
+    id titleId titleName titleFacet seasonNumber episodeNumber episodeTitle
+    airDate airDateEstimated monitored
+    mediaAvailability { state }
+  }
+}`;
+
+/** Most recent import records, newest first. */
+export async function fetchImportHistory(limit = 100) {
+  const data = await gql(IMPORT_HISTORY, { limit });
+  return data.importHistory;
+}
+
+/** Name, poster and tags of a library title, or null if it's gone. */
+export async function fetchTitleSummary(id) {
+  const data = await gql(TITLE_SUMMARY, { id });
+  return data.title;
+}
+
+/** Episodes and movie release dates in [startDate, endDate] (YYYY-MM-DD) for library titles. */
+export async function fetchCalendar(startDate, endDate) {
+  const data = await gql(CALENDAR_EPISODES, { startDate, endDate });
+  return data.calendarEpisodes;
 }
