@@ -72,6 +72,7 @@ To update: `docker compose pull && docker compose up -d`.
 | Setting | Default | What it does |
 |---|---|---|
 | `REQUEST_CHANNEL_IDS` | any channel | Only allow `/request` in these channels (comma-separated IDs) |
+| `REQUEST_SHOW_OPTIONS` | `true` | Show the library / quality / monitoring form on Confirm. `false` skips it and uses Scryer's defaults: default library and root folder, that library's quality profile, monitored (whole show for series). |
 | `DISCOVERY_REFRESH_HOURS` | `24` | How often the discovery feeds refresh |
 | `DISCOVERY_MAX_ITEMS` | `50` | Titles per feed (5 per page) |
 | `SCRYER_LANGUAGE` | `eng` | Metadata language |

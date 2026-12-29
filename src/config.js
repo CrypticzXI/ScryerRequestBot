@@ -32,6 +32,10 @@ export const config = {
 
   // Channels where /request may be used. Empty = any channel.
   requestChannelIds: list('REQUEST_CHANNEL_IDS'),
+  // Show the library / quality / monitoring form when someone presses Confirm (default true).
+  // false: every request uses Scryer's defaults (default library + root folder, that
+  // library's quality profile, monitored; whole show for series).
+  requestShowOptions: (process.env.REQUEST_SHOW_OPTIONS ?? 'true').trim().toLowerCase() !== 'false',
 
   sessionTtlMs: Number(process.env.SESSION_TTL_MINUTES || 15) * 60_000,
 
