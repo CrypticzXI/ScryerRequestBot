@@ -78,6 +78,25 @@ To update: `docker compose pull && docker compose up -d`.
 | `SCRYER_LANGUAGE` | `eng` | Metadata language |
 | `REQUEST_ROLE_NAME` / `MANAGER_ROLE_NAME` | `Scryer Request` / `Scryer Manager` | Use different role names |
 
+## Feeds
+
+- **Discovery** (`/discovery`): pick a text channel, or a **forum** to get one
+  pinned, locked **Discover** post holding every feed, which stays at the top of
+  the forum (the bot needs Manage Posts there to pin, lock and un-archive it).
+  Scryer builds personalised discovery slowly the first time, so discovery waits
+  up to `DISCOVERY_TIMEOUT_SECONDS` (180). A failed refresh keeps the current post
+  and retries after `DISCOVERY_RETRY_MINUTES` (15); a feed that doesn't load in
+  time doesn't block the others.
+- **New releases** (`NEW_RELEASES_CHANNEL_ID`): polls Scryer's import history and
+  posts new arrivals with posters. A show's episodes are batched into one post
+  (`NEW_RELEASES_SETTLE_MINUTES`), upgrades are skipped, and the existing backlog
+  isn't posted on first start. Other code can listen for `importEvents` →
+  `available` ({ titleId, name }).
+- **Upcoming** (`UPCOMING_CHANNEL_ID`, `UPCOMING_DAY`, `UPCOMING_HOUR`,
+  `UPCOMING_DAYS`, `UPCOMING_MONITORED_ONLY`): a weekly "Coming to …" post from
+  Scryer's calendar. `/upcoming` shows the same list on demand.
+- `BRAND_NAME` sets the name used in these posts (default `Scryer`).
+
 ## Troubleshooting
 
 - **Commands don't show up:** set `DISCORD_GUILD_ID`. Without it, Discord can take up to an hour to show the commands.

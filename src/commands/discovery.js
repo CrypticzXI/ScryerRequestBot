@@ -17,14 +17,14 @@ const PREFIX = 'dcfg';
 
 export const data = new SlashCommandBuilder()
   .setName('discovery')
-  .setDescription('Set the channel where Scryer discovery feeds are posted')
+  .setDescription('Set where the discovery feeds are posted (a channel, or a pinned post in a forum)')
   .setContexts(InteractionContextType.Guild)
   .addChannelOption((option) =>
     option
       .setName('channel')
-      .setDescription('Channel to post the discovery feeds in')
+      .setDescription('Text channel, or a forum for one pinned Discover post')
       .setRequired(true)
-      .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement),
+      .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum),
   );
 
 function feedList(facets) {
@@ -76,12 +76,14 @@ export async function execute(interaction) {
     );
   }
 
-  const status = current
-    ? `Currently posting ${feedList(current.facets)} in <#${current.channelId}>.\n`
+  const where = (setup) => (setup.threadId ? `<#${setup.threadId}>` : `<#${setup.channelId}>`);
+  const status = current ? `Currently posting ${feedList(current.facets)} in ${where(current)}.\n` : '';
+  const forumNote = channel.type === ChannelType.GuildForum
+    ? ' In a forum they all go in one pinned, locked **Discover** post.'
     : '';
   await interaction.reply({
     content:
-      `${status}Pick the feeds to post in <#${channel.id}>. Each gets its own post, refreshed daily and whenever someone requests a title. ` +
+      `${status}Pick the feeds to post in <#${channel.id}>. Each is refreshed daily and whenever someone requests a title.${forumNote} ` +
       'Choosing again replaces the existing posts.',
     components: rows,
     flags: MessageFlags.Ephemeral,
@@ -107,8 +109,15 @@ export async function handleConfigInteraction(interaction) {
     const facets = FACET_ORDER.filter((facet) => interaction.values.includes(facet));
     await interaction.update({ content: `Posting ${feedList(facets)} in <#${channelId}>…`, components: [] });
     try {
-      await configureGuild(interaction.client, interaction.guildId, channelId, facets);
-      await interaction.editReply({ content: `✅ Discovery is set up in <#${channelId}>: ${feedList(facets)}.` });
+      const { failed, warnings, threadId } = await configureGuild(interaction.client, interaction.guildId, channelId, facets);
+      const where = threadId ? `<#${threadId}>` : `<#${channelId}>`;
+      const posted = facets.filter((facet) => !failed.includes(facet));
+      let content = failed.length
+        ? (posted.length ? `✅ Posted ${feedList(posted)} in ${where}.\n` : '') +
+          `⏳ ${feedList(failed)} didn't load in time. I'll keep retrying and post it when the server answers.`
+        : `✅ Discovery is set up in ${where}: ${feedList(facets)}.`;
+      if (warnings.length) content += `\n⚠️ I ${warnings.join('; and ')}.`;
+      await interaction.editReply({ content });
     } catch (error) {
       console.error('Configuring discovery failed:', error);
       await interaction.editReply({ content: `⚠️ Couldn't set up discovery: ${error.message}` });

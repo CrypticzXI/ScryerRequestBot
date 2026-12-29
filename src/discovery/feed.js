@@ -2,7 +2,9 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ChannelType,
   ContainerBuilder,
+  ThreadAutoArchiveDuration,
   MessageFlags,
   PermissionFlagsBits,
   SectionBuilder,
@@ -149,18 +151,118 @@ export async function renderFeed(facet, feed, page = 0) {
   return withPosters({ flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } }, posters);
 }
 
-async function fetchChannel(client, channelId) {
+const POST_NAME = 'Discover something to watch';
+const DISCOVER_TAG = { name: 'Discover', emoji: { id: null, name: '🔎' } };
+
+async function fetchRaw(client, id) {
   try {
-    const channel = await client.channels.fetch(channelId);
-    return channel?.isTextBased() ? channel : null;
+    return await client.channels.fetch(id);
   } catch {
     return null;
   }
 }
 
-/** Throws a user-facing error if the bot can't post in the channel. */
+function isForum(channel) {
+  return channel?.type === ChannelType.GuildForum;
+}
+
+function introText() {
+  return (
+    `## 🔎 ${POST_NAME}\n` +
+    `Browse what's trending below: **Movies**, **TV Shows** and **Anime**, refreshed daily. ` +
+    `Pick a title from a list's menu to request it, or use \`/request\` in chat to search for anything.`
+  );
+}
+
+/** Finds or creates the forum's Discover tag. Returns its ID, or null if it can't. */
+async function discoverTagId(forum) {
+  const norm = (name) => name.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+  const existing = forum.availableTags.find((tag) => norm(tag.name) === norm(DISCOVER_TAG.name));
+  if (existing) return existing.id;
+  try {
+    const updated = await forum.setAvailableTags([...forum.availableTags, DISCOVER_TAG], 'Discovery post tag');
+    return updated.availableTags.find((tag) => norm(tag.name) === norm(DISCOVER_TAG.name))?.id ?? null;
+  } catch (error) {
+    console.warn(`Discovery: couldn't create the Discover tag in <#${forum.id}>: ${error.message}`);
+    return null;
+  }
+}
+
+/** Creates the Discover post in a forum: intro starter message, pinned and locked. Returns { thread, warnings }. */
+async function createForumPost(forum) {
+  const warnings = [];
+  const tagId = await discoverTagId(forum);
+  const thread = await forum.threads.create({
+    name: POST_NAME,
+    autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek,
+    appliedTags: tagId ? [tagId] : [],
+    message: { content: introText(), allowedMentions: { parse: [] } },
+    reason: 'Discovery feeds',
+  });
+  try {
+    await thread.pin('Keep discovery at the top of the forum');
+  } catch (error) {
+    // Forums allow one pinned post.
+    warnings.push(`couldn't pin the post (${error.message}). If another post is pinned, unpin it and pin this one`);
+  }
+  try {
+    await thread.setLocked(true, 'Only the bot and mods post here');
+  } catch (error) {
+    warnings.push(`couldn't lock the post (${error.message})`);
+  }
+  return { thread, warnings };
+}
+
+/**
+ * Where a guild's feed messages go: the text channel, or the Discover post in a
+ * forum (re-created if it was deleted, un-archived if it went quiet).
+ */
+const resolving = new Map(); // guildId -> in-flight resolve, so parallel refreshes don't create two posts
+
+function resolveTarget(client, guildId) {
+  if (!resolving.has(guildId)) {
+    resolving.set(guildId, resolveTargetNow(client, guildId).finally(() => resolving.delete(guildId)));
+  }
+  return resolving.get(guildId);
+}
+
+async function resolveTargetNow(client, guildId) {
+  const setup = store.getGuild(guildId);
+  if (!setup) return null;
+  const channel = await fetchRaw(client, setup.channelId);
+  if (!channel) return null;
+  if (!isForum(channel)) return channel.isTextBased() ? channel : null;
+
+  let thread = setup.threadId ? await fetchRaw(client, setup.threadId) : null;
+  if (!thread || thread.parentId !== channel.id) {
+    ({ thread } = await createForumPost(channel));
+    store.setGuild(guildId, { ...setup, threadId: thread.id, messages: {} });
+    console.log(`Discovery: created the Discover post in forum ${channel.id}.`);
+  } else if (thread.archived) {
+    await thread.setArchived(false, 'Refreshing discovery feeds');
+  }
+  return thread;
+}
+
+/** Throws a user-facing error if the bot can't post in the channel (or create the post in a forum). */
 export function assertCanPost(channel, me) {
   const perms = channel.permissionsFor(me);
+  if (isForum(channel)) {
+    const needed = [
+      PermissionFlagsBits.ViewChannel,
+      PermissionFlagsBits.SendMessages,
+      PermissionFlagsBits.SendMessagesInThreads,
+      PermissionFlagsBits.AttachFiles,
+      PermissionFlagsBits.ManageThreads,
+    ];
+    if (!perms?.has(needed)) {
+      throw new Error(
+        `In <#${channel.id}> I need **View Channel**, **Create Posts**, **Send Messages in Posts**, **Attach Files** ` +
+          'and **Manage Posts** (to pin, lock and wake the Discover post).',
+      );
+    }
+    return;
+  }
   const needed = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.AttachFiles];
   if (channel.isThread?.()) needed.push(PermissionFlagsBits.SendMessagesInThreads);
   if (!perms?.has(needed)) {
@@ -169,27 +271,43 @@ export function assertCanPost(channel, me) {
 }
 
 /** Edits this guild's post for `facet`, or sends a new one if it's gone. */
-async function publish(client, setup, facet, feed) {
-  const channel = await fetchChannel(client, setup.channelId);
-  if (!channel) {
-    console.warn(`Discovery channel ${setup.channelId} in guild ${setup.guildId} is unavailable.`);
+async function publish(client, guildId, facet, feed) {
+  const target = await resolveTarget(client, guildId);
+  if (!target) {
+    console.warn(`Discovery channel for guild ${guildId} is unavailable.`);
     return;
   }
-  const messageId = setup.messages?.[facet];
+  const messageId = store.getGuild(guildId)?.messages?.[facet];
   if (messageId) {
     try {
-      const message = await channel.messages.fetch(messageId);
+      const message = await target.messages.fetch(messageId);
       await message.edit(await renderFeed(facet, feed, pages.get(messageId) ?? 0));
       return;
     } catch (error) {
       if (error.code !== 10008) throw error; // 10008 = Unknown Message: it was deleted, post again.
     }
   }
-  const message = await channel.send(await renderFeed(facet, feed, 0));
-  store.setMessageId(setup.guildId, facet, message.id);
+  const message = await target.send(await renderFeed(facet, feed, 0));
+  store.setMessageId(guildId, facet, message.id);
 }
 
 const refreshing = new Map(); // facet -> { running: Promise, again: boolean }
+const retries = new Map(); // facet -> timeout for the next attempt after a failed refresh
+
+function scheduleRetry(client, facet) {
+  if (retries.has(facet)) return;
+  const timer = setTimeout(() => {
+    retries.delete(facet);
+    refreshFacet(client, facet).catch((error) => console.error('Discovery retry failed:', error));
+  }, config.discoveryRetryMs);
+  timer.unref();
+  retries.set(facet, timer);
+}
+
+function clearRetry(facet) {
+  clearTimeout(retries.get(facet));
+  retries.delete(facet);
+}
 
 /** Re-fetches one facet from Scryer and updates every guild's post for it. Concurrent calls coalesce. */
 export function refreshFacet(client, facet) {
@@ -211,11 +329,13 @@ export function refreshFacet(client, facet) {
       try {
         feed = await loadFeed(facet);
       } catch (error) {
-        console.error(`Refreshing ${facet} discovery failed:`, error.message);
+        console.error(`Refreshing ${facet} discovery failed (keeping the current post, retrying in ${Math.round(config.discoveryRetryMs / 60_000)} min):`, error.message);
+        scheduleRetry(client, facet);
         break;
       }
+      clearRetry(facet);
       for (const setup of setups) {
-        await publish(client, setup, facet, feed).catch((error) =>
+        await publish(client, setup.guildId, facet, feed).catch((error) =>
           console.error(`Updating ${facet} discovery post in guild ${setup.guildId} failed:`, error.message),
         );
       }
@@ -232,31 +352,81 @@ export async function refreshAll(client) {
   }
 }
 
-async function deletePosts(client, setup) {
-  const channel = setup && (await fetchChannel(client, setup.channelId));
-  if (!channel) return;
+/** Deletes a setup's feed messages; with `wholePost`, deletes its forum post instead. */
+async function deletePosts(client, setup, { wholePost = false } = {}) {
+  if (!setup) return;
+  for (const messageId of Object.values(setup.messages ?? {})) pages.delete(messageId);
+  if (setup.threadId) {
+    const thread = await fetchRaw(client, setup.threadId);
+    if (!thread) return;
+    if (wholePost) {
+      await thread.delete('Discovery moved or removed').catch(() => {});
+      return;
+    }
+    if (thread.archived) await thread.setArchived(false).catch(() => {});
+    for (const messageId of Object.values(setup.messages ?? {})) {
+      await thread.messages.delete(messageId).catch(() => {});
+    }
+    return;
+  }
+  const channel = await fetchRaw(client, setup.channelId);
+  if (!channel?.isTextBased()) return;
   for (const messageId of Object.values(setup.messages ?? {})) {
-    pages.delete(messageId);
     await channel.messages.delete(messageId).catch(() => {});
   }
 }
 
-/** Saves a guild's discovery channel + facets and (re)posts the feeds there in a fixed order. */
+/**
+ * Saves a guild's discovery channel + facets and (re)posts the feeds there in a fixed order.
+ * A forum gets one pinned, locked Discover post holding all the feeds; picking the same
+ * forum again reuses that post.
+ */
 export async function configureGuild(client, guildId, channelId, facets) {
   const ordered = FACET_ORDER.filter((facet) => facets.includes(facet));
-  await deletePosts(client, store.getGuild(guildId));
-  store.setGuild(guildId, { channelId, facets: ordered, messages: {} });
-  const setup = { guildId, ...store.getGuild(guildId) };
-  for (const facet of ordered) {
-    const feed = await ensureFeed(facet);
-    await publish(client, setup, facet, feed);
-    setup.messages = store.getGuild(guildId).messages;
+  const previous = store.getGuild(guildId);
+  const channel = await fetchRaw(client, channelId);
+  const warnings = [];
+
+  let threadId = null;
+  if (isForum(channel)) {
+    const keep = previous?.threadId && previous.channelId === channelId ? await fetchRaw(client, previous.threadId) : null;
+    await deletePosts(client, previous, { wholePost: !keep });
+    if (keep) {
+      threadId = keep.id;
+    } else {
+      const created = await createForumPost(channel);
+      threadId = created.thread.id;
+      warnings.push(...created.warnings);
+    }
+  } else {
+    await deletePosts(client, previous, { wholePost: true });
   }
+  store.setGuild(guildId, { channelId, ...(threadId ? { threadId } : {}), facets: ordered, messages: {} });
+
+  const failed = [];
+  for (const facet of ordered) {
+    let feed;
+    try {
+      feed = await ensureFeed(facet);
+    } catch (error) {
+      // One slow facet shouldn't stop the others; the retry posts it once Scryer answers.
+      console.error(`Loading ${facet} discovery failed during setup:`, error.message);
+      failed.push(facet);
+      scheduleRetry(client, facet);
+      continue;
+    }
+    await publish(client, guildId, facet, feed);
+  }
+  return { failed, warnings, threadId };
 }
 
 export async function removeGuild(client, guildId) {
-  await deletePosts(client, store.getGuild(guildId));
+  await deletePosts(client, store.getGuild(guildId), { wholePost: true });
   store.deleteGuild(guildId);
+}
+
+async function wakeThread(channel) {
+  if (channel?.isThread?.() && channel.archived) await channel.setArchived(false).catch(() => {});
 }
 
 export function isFeedInteraction(interaction) {
@@ -272,6 +442,7 @@ export async function handleFeedInteraction(interaction) {
   if (action === 'page') {
     // Posters download while rendering, so acknowledge first.
     await interaction.deferUpdate();
+    await wakeThread(interaction.channel);
     const page = Number(arg);
     pages.set(interaction.message.id, page);
     await interaction.editReply(await renderFeed(facet, feed, page));
@@ -279,6 +450,7 @@ export async function handleFeedInteraction(interaction) {
   }
 
   if (action === 'request') {
+    wakeThread(interaction.channel); // fire and forget: the reply below must come within 3 s
     const item = arg === feed.version ? feed.items[Number(interaction.values[0])] : null;
     if (!item) {
       // The list refreshed since this message was rendered; show the fresh one.

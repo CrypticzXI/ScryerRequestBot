@@ -43,4 +43,24 @@ export const config = {
   dataDir: process.env.DATA_DIR?.trim() || './data',
   discoveryRefreshMs: Number(process.env.DISCOVERY_REFRESH_HOURS || 24) * 3_600_000,
   discoveryMaxItems: Math.min(Math.max(Number(process.env.DISCOVERY_MAX_ITEMS || 50), 5), 125),
+  // Scryer builds personalized discovery slowly the first time (over a minute for
+  // movies on a cold cache), so discovery gets a much longer limit than other calls.
+  discoveryTimeoutMs: Math.min(Math.max(Number(process.env.DISCOVERY_TIMEOUT_SECONDS || 180), 20), 600) * 1000,
+  discoveryRetryMs: Math.max(Number(process.env.DISCOVERY_RETRY_MINUTES || 15), 1) * 60_000,
+
+  // What users call the service, in feed posts ("New on …", "Coming to …").
+  brandName: process.env.BRAND_NAME?.trim() || 'Scryer',
+
+  // New releases: titles Scryer imports are posted here. Episodes of one show are
+  // gathered until none have arrived for the settle window, so a season is one post.
+  newReleasesChannelId: process.env.NEW_RELEASES_CHANNEL_ID?.trim() || null,
+  newReleasesPollMs: Math.max(Number(process.env.NEW_RELEASES_POLL_MINUTES || 5), 1) * 60_000,
+  newReleasesSettleMs: Math.max(Number(process.env.NEW_RELEASES_SETTLE_MINUTES || 20), 0) * 60_000,
+
+  // Upcoming: weekly post of what's coming from Scryer's calendar.
+  upcomingChannelId: process.env.UPCOMING_CHANNEL_ID?.trim() || null,
+  upcomingDay: Math.min(Math.max(Number(process.env.UPCOMING_DAY ?? 1), 0), 6),
+  upcomingHour: Math.min(Math.max(Number(process.env.UPCOMING_HOUR ?? 9), 0), 23),
+  upcomingDays: Math.min(Math.max(Number(process.env.UPCOMING_DAYS || 7), 1), 31),
+  upcomingMonitoredOnly: (process.env.UPCOMING_MONITORED_ONLY ?? 'true').trim().toLowerCase() !== 'false',
 };
