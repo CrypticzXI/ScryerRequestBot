@@ -36,6 +36,10 @@ export const config = {
   // false: every request uses Scryer's defaults (default library + root folder, that
   // library's quality profile, monitored; whole show for series).
   requestShowOptions: (process.env.REQUEST_SHOW_OPTIONS ?? 'true').trim().toLowerCase() !== 'false',
+  // Tags added in Scryer to every title requested from Discord (empty = none).
+  requestTags: list('REQUEST_TAGS'),
+  // Adds a per-requester tag: prefix + Discord username, e.g. discord-dave (empty = none).
+  requestUserTagPrefix: process.env.REQUEST_USER_TAG_PREFIX?.trim() || '',
 
   sessionTtlMs: Number(process.env.SESSION_TTL_MINUTES || 15) * 60_000,
 

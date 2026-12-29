@@ -68,6 +68,11 @@ const ADD_TITLE = `mutation AddTitle($input: AddTitleInput!) {
   }
 }`;
 
+const TAG_DEFINITIONS = `query TagDefinitions { titleTagDefinitions { id label } }`;
+const CREATE_TAG = `mutation CreateTag($input: CreateTitleTagDefinitionInput!) {
+  createTitleTagDefinition(input: $input) { definition { id label } }
+}`;
+
 const DISCOVERY_ITEM_FIELDS = `
       id targetKey targetKind contentType displayTitle year posterUrl overview rating
       isAdult ownedInInput resolvedTitleId statusTags sourceTags sortTitle
@@ -307,6 +312,39 @@ function externalIdsFor(result, facet) {
  * @param {string} choice.monitorType    MonitorTypeValue
  * @param {number[]|null} choice.seasonNumbers  specific seasons (ADVANCED) or null for whole show
  */
+const knownTags = new Set();
+
+/**
+ * Scryer only accepts tags an admin has defined (Settings → Tags). Defines any
+ * missing ones first; returns the tags that exist, so a tag that can't be created
+ * (e.g. the API key lacks catalog-settings permission) is dropped instead of
+ * failing the whole request.
+ */
+export async function ensureTagsDefined(tags) {
+  const wanted = [...new Set(tags.map((t) => t.trim().toLowerCase().replace(/\s+/g, ' ')).filter(Boolean))];
+  if (wanted.every((t) => knownTags.has(t))) return wanted;
+
+  try {
+    const data = await gql(TAG_DEFINITIONS, {});
+    data.titleTagDefinitions.forEach((d) => knownTags.add(d.label));
+  } catch (error) {
+    console.warn('Could not list Scryer tags:', error.message);
+  }
+  for (const label of wanted.filter((t) => !knownTags.has(t))) {
+    try {
+      await gql(CREATE_TAG, { input: { label, description: 'Added by the Discord request bot' } });
+      knownTags.add(label);
+      console.log(`Defined Scryer tag "${label}".`);
+    } catch (error) {
+      console.warn(`Could not define Scryer tag "${label}"; requesting without it: ${error.message}`);
+    }
+  }
+  return wanted.filter((t) => knownTags.has(t));
+}
+
+/**
+ * @param {string[]} [choice.tags] tags for the new title (defined in Scryer first if missing)
+ */
 export async function addTitle(result, choice) {
   const { facet } = choice;
   const monitored = choice.monitorType !== 'UNMONITORED' && choice.monitorType !== 'NONE';
@@ -326,7 +364,7 @@ export async function addTitle(result, choice) {
     facet,
     libraryId: choice.libraryId,
     monitored,
-    tags: [],
+    tags: choice.tags?.length ? await ensureTagsDefined(choice.tags) : [],
     options,
     externalIds: externalIdsFor(result, facet),
     smgId: result.smgId ?? undefined,
