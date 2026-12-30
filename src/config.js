@@ -83,6 +83,9 @@ export const config = {
   // Approval queue: when set, requests from non-managers are held here for a
   // manager to Approve/Dismiss instead of being added to Scryer straight away.
   requestQueueChannelId: process.env.REQUEST_QUEUE_CHANNEL_ID?.trim() || null,
+  // Request forum: the bot creates one post per requested title here, tagged
+  // Pending / Approved / Available / Dismissed. Members comment; only the bot posts.
+  requestForumChannelId: process.env.REQUEST_FORUM_CHANNEL_ID?.trim() || null,
   // Managers' own requests skip the queue (default true).
   managersSkipQueue: (process.env.MANAGERS_SKIP_QUEUE ?? 'true').trim().toLowerCase() !== 'false',
   // Quality profiles (names or IDs) non-managers may pick. Empty = all.
