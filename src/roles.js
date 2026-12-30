@@ -1,4 +1,5 @@
 import { Events, MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { config } from './config.js';
 
 /**
  * Two bot roles, created in every server the bot is in (needs Manage Roles):
@@ -14,8 +15,8 @@ export const Access = {
 };
 
 export const ROLE_NAMES = {
-  [Access.REQUEST]: process.env.REQUEST_ROLE_NAME?.trim() || 'Scryer Request',
-  [Access.MANAGER]: process.env.MANAGER_ROLE_NAME?.trim() || 'Scryer Manager',
+  [Access.REQUEST]: config.requestRoleName,
+  [Access.MANAGER]: config.managerRoleName,
 };
 
 const ROLE_COLORS = { [Access.REQUEST]: 0x3b82f6, [Access.MANAGER]: 0x7c5cff };

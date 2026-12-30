@@ -116,6 +116,40 @@ Scryer only accepts tags that are defined in Settings → Tags. The bot creates 
   `UPCOMING_DAYS`, `UPCOMING_MONITORED_ONLY`): a weekly "Coming to …" post from
   Scryer's calendar. `/upcoming` shows the same list on demand.
 - `BRAND_NAME` sets the name used in these posts (default `Scryer`).
+## Server management
+
+Optional tools for running the Discord server the bot lives in.
+
+- **Rules gate** (`RULES_CHANNEL_ID` + `MEMBER_ROLE_ID`): posts an **Accept rules**
+  button in your rules channel that gives the member role (for example a Guest
+  role). Hide the rest of the server from `@everyone` and open it to that role.
+  The bot's role must sit above that role. Change the text with `RULES_BUTTON_TEXT`.
+- **`/promote`**, or right-click a member → Apps → **Promote to …**: gives someone
+  the request role (`REQUEST_ROLE_NAME`) and DMs them. Managers only. If the rules
+  gate is on, they must have accepted the rules first.
+- **`/post`** and right-click a bot message → Apps → **Edit bot post**: managers
+  post or edit messages as the bot through a form (useful for rules and
+  announcements). Hidden from members by default (Manage Messages).
+
+### `/setup` and `data/settings.json`
+
+`/setup` (Administrator only) builds or fixes the server layout from a template:
+roles (mod / Member / Guest), START HERE (rules, announcements), CHAT (general,
+requests forum, new releases, voice) and SUPPORT (help, server status, request
+queue), with the standard permission overwrites. It shows a preview with
+Apply / Cancel before changing anything.
+
+- `/setup create brand:<name>`: create what's missing. Turn off parts you don't
+  use with `forum:false`, `queue:false` or `releases:false`.
+- `/setup adopt`: point the bot at channels and roles you already have. Only the
+  bot's own permissions are changed unless you add `fix_permissions:true`.
+- `/setup repair`: put the standard permissions back on every saved channel.
+
+The resulting channel/role IDs and names are saved to `data/settings.json`, which
+takes priority over `.env` for those settings (the log lists which ones it uses).
+Delete the file to go back to `.env` only. Tokens and URLs always stay in `.env`.
+The forum, queue and releases channels are only used if those features are
+present.
 
 ## Troubleshooting
 
